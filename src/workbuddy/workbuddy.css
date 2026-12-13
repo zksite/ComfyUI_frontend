@@ -1,0 +1,4 @@
+.minimap-main-container,
+[data-testid='toggle-minimap-button'] {
+  display: none;
+}
