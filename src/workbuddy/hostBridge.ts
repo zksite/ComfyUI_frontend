@@ -40,6 +40,17 @@ type CommandOutcome =
 
 type CommandHandler = (args: Record<string, unknown>) => Promise<CommandOutcome>
 
+type CanvasInstance = NonNullable<ReturnType<typeof useCanvasStore>['canvas']>
+
+interface RunObserver {
+  promptId?: string
+  terminal: string | null
+  executed: string[]
+  progressSamples: number
+  shownSamples: number
+  shownNodeIds: Set<string>
+}
+
 function isLoopbackOrigin(origin: string): boolean {
   try {
     const url = new URL(origin)
@@ -60,44 +71,61 @@ async function waitForCanvas(): Promise<boolean> {
   return true
 }
 
-function snapshot() {
-  const executionStore = useExecutionStore()
+function workflowSummary() {
   const workflow = useWorkflowStore().activeWorkflow
-  const canvas = useCanvasStore().canvas
-  const graph = canvas?.graph
-  return {
-    activeJobId: executionStore.activeJobId,
-    executingNodeIds: executionStore.executingNodeIds,
-    progressStates: Object.fromEntries(
-      Object.entries(executionStore.nodeProgressStates).map(([id, state]) => [
-        id,
-        state.state
-      ])
-    ),
-    jobIds: Object.keys(executionStore.queuedJobs),
-    workflow: workflow && {
+  return (
+    workflow && {
       path: workflow.path,
       instanceId: workflow.instanceId,
       id: workflow.activeState.id ?? workflow.initialState.id
-    },
-    visibility: document.visibilityState,
-    focus: document.hasFocus(),
-    view: canvas && {
+    }
+  )
+}
+
+function viewSummary(canvas: ReturnType<typeof useCanvasStore>['canvas']) {
+  return (
+    canvas && {
       scale: canvas.ds.scale,
       offset: [canvas.ds.offset[0], canvas.ds.offset[1]],
       frame: canvas.frame,
       dirty: canvas.dirty_canvas,
       backing: [canvas.canvas.width, canvas.canvas.height],
       css: [canvas.canvas.clientWidth, canvas.canvas.clientHeight]
-    },
-    nodes: graph?.nodes.map((node) => ({
-      id: String(node.id),
-      type: node.type,
-      progress: node.progress ?? null,
-      pos: [node.pos[0], node.pos[1]],
-      size: [node.size[0], node.size[1]],
-      images: node.imgs?.length ?? 0
-    }))
+    }
+  )
+}
+
+function nodeSummaries(graph: CanvasInstance['graph'] | undefined) {
+  return graph?.nodes.map((node) => ({
+    id: String(node.id),
+    type: node.type,
+    progress: node.progress ?? null,
+    pos: [node.pos[0], node.pos[1]],
+    size: [node.size[0], node.size[1]],
+    images: node.imgs?.length ?? 0
+  }))
+}
+
+function progressStateSummary() {
+  const { nodeProgressStates } = useExecutionStore()
+  return Object.fromEntries(
+    Object.entries(nodeProgressStates).map(([id, state]) => [id, state.state])
+  )
+}
+
+function snapshot() {
+  const executionStore = useExecutionStore()
+  const canvas = useCanvasStore().canvas
+  return {
+    activeJobId: executionStore.activeJobId,
+    executingNodeIds: executionStore.executingNodeIds,
+    progressStates: progressStateSummary(),
+    jobIds: Object.keys(executionStore.queuedJobs),
+    workflow: workflowSummary(),
+    visibility: document.visibilityState,
+    focus: document.hasFocus(),
+    view: viewSummary(canvas),
+    nodes: nodeSummaries(canvas?.graph)
   }
 }
 
@@ -169,73 +197,87 @@ const handlers: Record<string, CommandHandler | undefined> = {
     const wait = args.wait !== false
     const timeoutMs =
       typeof args.timeoutMs === 'number' ? args.timeoutMs : 120_000
-
-    const executionStore = useExecutionStore()
-    const shownNodeIds = new Set<string>()
-    const executed: string[] = []
-    let promptId: string | undefined
-    let terminal: string | null = null
-    let progressSamples = 0
-    let shownSamples = 0
-    let settleTerminal: (() => void) | undefined
-    const terminalReached = new Promise<void>((resolve) => {
-      settleTerminal = resolve
-    })
-
-    const handleProgressState = () => {
-      progressSamples++
-      const ids = Object.keys(executionStore.nodeProgressStates)
-      if (ids.length === 0) return
-      shownSamples++
-      ids.forEach((id) => shownNodeIds.add(id))
-    }
-    const handleStart = (event: CustomEvent<ExecutionStartWsMessage>) => {
-      promptId = event.detail.prompt_id
-    }
-    const handleExecuted = (event: CustomEvent<ExecutedWsMessage>) => {
-      executed.push(String(event.detail.node))
-    }
-    const handleTerminal = (event: Event) => {
-      terminal = event.type
-      settleTerminal?.()
-    }
-
-    api.addEventListener('progress_state', handleProgressState)
-    api.addEventListener('execution_start', handleStart)
-    api.addEventListener('executed', handleExecuted)
-    TERMINAL_EVENTS.forEach((name) =>
-      api.addEventListener(name, handleTerminal)
-    )
+    const { observer, terminalReached, detach } = observeExecution()
     try {
       const submitted = await useApp().queuePrompt(0, 1)
-      if (submitted && wait) {
-        await Promise.race([
-          terminalReached,
-          new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))
-        ])
-      }
+      if (submitted && wait) await waitForTerminal(terminalReached, timeoutMs)
       return {
         ok: true,
         result: {
           submitted,
-          promptId,
-          terminal,
-          executed,
-          progressSamples,
-          shownSamples,
-          shownNodeIds: [...shownNodeIds],
+          promptId: observer.promptId,
+          terminal: observer.terminal,
+          executed: observer.executed,
+          progressSamples: observer.progressSamples,
+          shownSamples: observer.shownSamples,
+          shownNodeIds: [...observer.shownNodeIds],
           state: snapshot()
         }
       }
     } finally {
-      api.removeEventListener('progress_state', handleProgressState)
-      api.removeEventListener('execution_start', handleStart)
-      api.removeEventListener('executed', handleExecuted)
-      TERMINAL_EVENTS.forEach((name) =>
-        api.removeEventListener(name, handleTerminal)
-      )
+      detach()
     }
   }
+}
+
+function observeExecution(): {
+  observer: RunObserver
+  terminalReached: Promise<void>
+  detach: () => void
+} {
+  const executionStore = useExecutionStore()
+  const observer: RunObserver = {
+    terminal: null,
+    executed: [],
+    progressSamples: 0,
+    shownSamples: 0,
+    shownNodeIds: new Set()
+  }
+  let settleTerminal: (() => void) | undefined
+  const terminalReached = new Promise<void>((resolve) => {
+    settleTerminal = resolve
+  })
+
+  const onProgressState = () => {
+    observer.progressSamples++
+    const ids = Object.keys(executionStore.nodeProgressStates)
+    if (ids.length === 0) return
+    observer.shownSamples++
+    ids.forEach((id) => observer.shownNodeIds.add(id))
+  }
+  const onStart = (event: CustomEvent<ExecutionStartWsMessage>) => {
+    observer.promptId = event.detail.prompt_id
+  }
+  const onExecuted = (event: CustomEvent<ExecutedWsMessage>) => {
+    observer.executed.push(String(event.detail.node))
+  }
+  const onTerminal = (event: Event) => {
+    observer.terminal = event.type
+    settleTerminal?.()
+  }
+  const detach = () => {
+    api.removeEventListener('progress_state', onProgressState)
+    api.removeEventListener('execution_start', onStart)
+    api.removeEventListener('executed', onExecuted)
+    TERMINAL_EVENTS.forEach((name) => api.removeEventListener(name, onTerminal))
+  }
+
+  api.addEventListener('progress_state', onProgressState)
+  api.addEventListener('execution_start', onStart)
+  api.addEventListener('executed', onExecuted)
+  TERMINAL_EVENTS.forEach((name) => api.addEventListener(name, onTerminal))
+
+  return { observer, terminalReached, detach }
+}
+
+function waitForTerminal(
+  terminalReached: Promise<void>,
+  timeoutMs: number
+): Promise<void> {
+  return Promise.race([
+    terminalReached,
+    new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))
+  ])
 }
 
 let shellOrigin = '*'
@@ -257,12 +299,46 @@ function blobToBase64(blob: Blob): Promise<string> {
   })
 }
 
-async function saveThroughHost(anchor: HTMLAnchorElement): Promise<void> {
-  const toast = useToast()
-  const name =
+function downloadName(anchor: HTMLAnchorElement): string {
+  return (
     anchor.download ||
     new URL(anchor.href).pathname.split('/').pop() ||
     'download'
+  )
+}
+
+function requestHostSave(payload: {
+  name: string
+  mimeType: string
+  base64: string
+}): Promise<{ ok: boolean; error?: string }> {
+  const id = `dl${++downloadSeq}`
+  return new Promise((resolve) => {
+    pendingDownloads.set(id, resolve)
+    window.parent.postMessage(
+      { protocol: PROTOCOL, event: 'download', id, ...payload },
+      shellOrigin
+    )
+  })
+}
+
+function reportSaveReply(
+  toast: ReturnType<typeof useToast>,
+  name: string,
+  reply: { ok: boolean; error?: string }
+): void {
+  if (reply.ok) {
+    toast.success(`已保存 ${name}`)
+    return
+  }
+  toast.error('保存失败', {
+    description: reply.error ?? 'host refused the download'
+  })
+}
+
+async function saveThroughHost(anchor: HTMLAnchorElement): Promise<void> {
+  const toast = useToast()
+  const name = downloadName(anchor)
   try {
     const response = await fetch(anchor.href)
     if (!response.ok) {
@@ -272,39 +348,18 @@ async function saveThroughHost(anchor: HTMLAnchorElement): Promise<void> {
       return
     }
     const blob = await response.blob()
-    const id = `dl${++downloadSeq}`
-    const base64 = await blobToBase64(blob)
-    const reply = await new Promise<{ ok: boolean; error?: string }>(
-      (resolve) => {
-        pendingDownloads.set(id, resolve)
-        window.parent.postMessage(
-          {
-            protocol: PROTOCOL,
-            event: 'download',
-            id,
-            name,
-            mimeType: blob.type || 'application/octet-stream',
-            base64
-          },
-          shellOrigin
-        )
-      }
-    )
-    if (reply.ok) {
-      toast.success(`已保存 ${name}`)
-    } else {
-      toast.error('保存失败', {
-        description: reply.error ?? 'host refused the download'
-      })
-    }
+    const reply = await requestHostSave({
+      name,
+      mimeType: blob.type || 'application/octet-stream',
+      base64: await blobToBase64(blob)
+    })
+    reportSaveReply(toast, name, reply)
   } catch (error) {
     toast.error('保存失败', { description: String(error) })
   }
 }
 
-export function installHostBridge(): void {
-  if (window.parent === window) return
-
+function installDownloadInterceptor(): void {
   document.addEventListener(
     'click',
     (event) => {
@@ -317,59 +372,74 @@ export function installHostBridge(): void {
     },
     true
   )
+}
 
-  window.addEventListener('message', (event: MessageEvent) => {
-    if (event.source !== window.parent || !isLoopbackOrigin(event.origin))
-      return
-    const message = event.data as BridgeMessage | null
-    if (!message || message.protocol !== PROTOCOL) return
-    shellOrigin = event.origin
+function settleDownloadReply(message: BridgeMessage): void {
+  const resolve = pendingDownloads.get(message.id)
+  if (!resolve) return
+  pendingDownloads.delete(message.id)
+  resolve({ ok: message.ok === true, error: message.error })
+}
 
-    if (message.event === 'download') {
-      const resolve = pendingDownloads.get(message.id)
-      if (resolve) {
-        pendingDownloads.delete(message.id)
-        resolve({ ok: message.ok === true, error: message.error })
-      }
-      return
+function makeReply(event: MessageEvent, message: BridgeMessage) {
+  return (response: { ok: boolean; result?: unknown; error?: string }) => {
+    const target = event.source as Window
+    try {
+      target.postMessage(
+        { protocol: PROTOCOL, id: message.id, ...response },
+        event.origin
+      )
+    } catch (error) {
+      target.postMessage(
+        {
+          protocol: PROTOCOL,
+          id: message.id,
+          ok: false,
+          error: `reply not cloneable: ${error}`
+        },
+        event.origin
+      )
     }
+  }
+}
 
-    if (typeof message.id !== 'string' || typeof message.cmd !== 'string') {
-      return
-    }
+function dispatchCommand(event: MessageEvent, message: BridgeMessage): void {
+  if (typeof message.id !== 'string' || typeof message.cmd !== 'string') {
+    return
+  }
+  const reply = makeReply(event, message)
+  const handler = handlers[message.cmd]
+  if (!handler) {
+    reply({ ok: false, error: `unknown command: ${message.cmd}` })
+    return
+  }
+  handler(message.args ?? {}).then(
+    (outcome) => reply(outcome),
+    (error: unknown) => reply({ ok: false, error: String(error) })
+  )
+}
 
-    const reply = (response: {
-      ok: boolean
-      result?: unknown
-      error?: string
-    }) => {
-      const target = event.source as Window
-      try {
-        target.postMessage(
-          { protocol: PROTOCOL, id: message.id, ...response },
-          event.origin
-        )
-      } catch (error) {
-        target.postMessage(
-          {
-            protocol: PROTOCOL,
-            id: message.id,
-            ok: false,
-            error: `reply not cloneable: ${error}`
-          },
-          event.origin
-        )
-      }
-    }
+function isShellMessage(event: MessageEvent): boolean {
+  return (
+    event.source === window.parent &&
+    isLoopbackOrigin(event.origin) &&
+    (event.data as BridgeMessage | null)?.protocol === PROTOCOL
+  )
+}
 
-    const handler = handlers[message.cmd]
-    if (!handler) {
-      reply({ ok: false, error: `unknown command: ${message.cmd}` })
-      return
-    }
-    handler(message.args ?? {}).then(
-      (outcome) => reply(outcome),
-      (error: unknown) => reply({ ok: false, error: String(error) })
-    )
-  })
+function onShellMessage(event: MessageEvent): void {
+  if (!isShellMessage(event)) return
+  const message = event.data as BridgeMessage
+  shellOrigin = event.origin
+  if (message.event === 'download') {
+    settleDownloadReply(message)
+    return
+  }
+  dispatchCommand(event, message)
+}
+
+export function installHostBridge(): void {
+  if (window.parent === window) return
+  installDownloadInterceptor()
+  window.addEventListener('message', onShellMessage)
 }
