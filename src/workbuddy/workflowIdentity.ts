@@ -38,7 +38,7 @@ export function workflowIdFromJson(value: unknown): string | null {
   return isValidWorkflowId(workbuddy.workflowId) ? workbuddy.workflowId : null
 }
 
-export function normalizeImagePrefix(raw: unknown, workflowId: string): string {
+function normalizeImagePrefix(raw: unknown, workflowId: string): string {
   let text = typeof raw === 'string' ? raw.replace(/\\/g, '/').trim() : ''
   if (!text || text === 'ComfyUI') text = 'workbuddy'
   text = text.replace(/^\/+/, '').replace(WORKFLOW_PREFIX_RE, '')

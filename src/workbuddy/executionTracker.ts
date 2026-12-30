@@ -8,7 +8,7 @@ import type {
 
 import { api } from '@/scripts/api'
 
-export interface RunErrorState {
+interface RunErrorState {
   message: string
   type: string
   nodeId: string | null
