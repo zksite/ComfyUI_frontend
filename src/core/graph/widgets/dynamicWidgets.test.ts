@@ -945,6 +945,67 @@ const referenceNodeDef: ComfyNodeDefV1 = {
   output_node: false
 }
 
+const AUTOGROW_ONLY_NODE_TYPE = 'test/DynamicComboAutogrowOnly'
+
+const autogrowOnlyNodeDef: ComfyNodeDefV1 = {
+  name: AUTOGROW_ONLY_NODE_TYPE,
+  display_name: 'Dynamic Combo Autogrow Only',
+  category: 'testing',
+  python_module: 'nodes',
+  description: '',
+  input: {
+    required: {
+      model: [
+        'COMFY_DYNAMICCOMBO_V3',
+        {
+          options: [
+            {
+              key: 'qwen-image-3.0-pro',
+              inputs: {
+                required: {
+                  images: [
+                    'COMFY_AUTOGROW_V3',
+                    {
+                      template: {
+                        input: { required: { image: ['IMAGE', {}] } },
+                        prefix: 'image',
+                        min: 0,
+                        max: 3
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  output: ['IMAGE'],
+  output_name: ['IMAGE'],
+  output_node: false
+}
+
+describe('Dynamic combo whose default option only holds autogrow', () => {
+  beforeEach(async () => {
+    await useLitegraphService().registerNodeDef(
+      AUTOGROW_ONLY_NODE_TYPE,
+      autogrowOnlyNodeDef
+    )
+  })
+
+  test('creates the model socket before the autogrow children', () => {
+    const node = LiteGraph.createNode(AUTOGROW_ONLY_NODE_TYPE)
+    assert.ok(node, 'autogrow-only node')
+    expect(node.inputs.map((input) => [input.name, input.type])).toEqual([
+      ['model', 'COMFY_DYNAMICCOMBO_V3'],
+      ['model.images', 'COMFY_AUTOGROW_V3'],
+      ['model.images.image0', 'IMAGE']
+    ])
+  })
+})
+
 describe('Autogrow nested inside a group widget (FE-258)', () => {
   beforeEach(async () => {
     await useLitegraphService().registerNodeDef(

@@ -102,6 +102,7 @@ import {
   isVideoOutput,
   migrateWidgetsValues
 } from '@/utils/litegraphUtil'
+import { isWorkbuddyEntry } from '@/workbuddy/workflowIdentity'
 import { getOrderedInputSpecs } from '@/workbench/utils/nodeDefOrderingUtil'
 
 import { useExtensionService } from '@/platform/extensions/services/extensionService'
@@ -395,6 +396,16 @@ export const useLitegraphService = () => {
     const widgetConstructor = widgetStore.widgets.get(widgetInputSpec.type)
     if (!widgetConstructor || inputSpec.forceInput) return
 
+    const isDynamicCombo = widgetInputSpec.type === 'COMFY_DYNAMICCOMBO_V3'
+    if (isDynamicCombo) {
+      const inputSpecV1 = transformInputSpecV2ToV1(widgetInputSpec)
+      node.addInput(inputName, inputSpec.type, {
+        shape: inputSpec.isOptional ? RenderShape.HollowCircle : undefined,
+        localized_name: resolveLabel(inputName),
+        widget: { name: inputName, [GET_CONFIG]: () => inputSpecV1 }
+      })
+    }
+
     const inputData = transformInputSpecV2ToV1(widgetInputSpec)
     if (widgetInputSpec.type === 'COMFY_DYNAMICGROUP_V3')
       validateDynamicGroupWidgets(inputData, inputName)
@@ -422,10 +433,13 @@ export const useLitegraphService = () => {
     Object.assign(widget.options, {
       advanced: inputSpec.advanced
     })
+    if (inputSpec.advanced === true && isWorkbuddyEntry()) {
+      widget.advanced = true
+    }
     if (inputSpec.hidden !== undefined) widget.hidden = inputSpec.hidden
     if (dynamic) widget.tooltip = inputSpec.tooltip
 
-    if (!widget.options.socketless) {
+    if (!widget.options.socketless && !isDynamicCombo) {
       const inputSpecV1 = transformInputSpecV2ToV1(widgetInputSpec)
       node.addInput(inputName, inputSpec.type, {
         shape: inputSpec.isOptional ? RenderShape.HollowCircle : undefined,

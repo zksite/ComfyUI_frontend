@@ -2,11 +2,15 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { useSettingStore } from '@/platform/settings/settingStore'
 
-import { withTextareaFloor } from './textareaFloor'
+import { textareaMinHeight, withTextareaFloor } from './textareaFloor'
 
 describe('withTextareaFloor', () => {
   beforeEach(() => {
     useSettingStore().settingValues['Comfy.TextareaWidget.FontSize'] = 12
+  })
+
+  it('uses an explicit line count when provided', () => {
+    expect(textareaMinHeight(6)).toBe(140)
   })
 
   it.for([

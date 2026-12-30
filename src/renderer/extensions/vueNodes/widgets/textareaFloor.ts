@@ -9,12 +9,17 @@ const TEXTAREA = {
   paddingBottom: 8
 } as const
 
-/** Least height the Vue textarea widget renders: its header and two lines at the textarea font size. */
-export function textareaMinHeight(): number {
-  const fontSize = useSettingStore().get('Comfy.TextareaWidget.FontSize')
+export function textareaMinHeight(
+  lines: number = TEXTAREA.visibleLines
+): number {
+  const configured = useSettingStore().get('Comfy.TextareaWidget.FontSize')
+  const fontSize =
+    Number.isFinite(configured) && configured > 0 ? configured : 10
+  const visibleLines =
+    Number.isFinite(lines) && lines > 0 ? lines : TEXTAREA.visibleLines
   return (
     TEXTAREA.headerHeight +
-    TEXTAREA.visibleLines * TEXTAREA.lineHeight * fontSize +
+    visibleLines * TEXTAREA.lineHeight * fontSize +
     TEXTAREA.paddingBottom
   )
 }

@@ -306,4 +306,59 @@ describe('executionStore workflow ownership', () => {
       expect(store.rememberStampAndCheckActiveWorkflow('job-here')).toBe(false)
     })
   })
+
+  it('drops a running job on workflow switch and ignores its late events', () => {
+    queueJobFrom('job-old', workflowA)
+    fire('execution_start', {
+      prompt_id: 'job-old',
+      timestamp: 0,
+      workflow_id: 'shared-graph-id'
+    })
+    expect(store.activeJobId).toBe('job-old')
+
+    store.resetForWorkflowSwitch()
+    expect(store.activeJobId).toBeNull()
+    expect(store.queuedJobs).toEqual({})
+    expect(store.nodeProgressStates).toEqual({})
+    expect(store.nodeProgressStatesByJob).toEqual({})
+
+    fire('execution_start', {
+      prompt_id: 'job-old',
+      timestamp: 0,
+      workflow_id: 'shared-graph-id'
+    })
+    fire('progress_state', {
+      prompt_id: 'job-old',
+      workflow_id: 'shared-graph-id',
+      nodes: {
+        '1': {
+          value: 1,
+          max: 2,
+          state: 'running',
+          node_id: '1',
+          prompt_id: 'job-old'
+        }
+      }
+    })
+    fire('executed', {
+      prompt_id: 'job-old',
+      node: '1',
+      display_node: '1',
+      output: { images: [] }
+    })
+    fire('execution_success', { prompt_id: 'job-old', timestamp: 0 })
+
+    expect(store.activeJobId).toBeNull()
+    expect(store.queuedJobs).toEqual({})
+    expect(store.nodeProgressStates).toEqual({})
+    expect(store.nodeProgressStatesByJob).toEqual({})
+
+    queueJobFrom('job-new', workflowA)
+    fire('execution_start', {
+      prompt_id: 'job-new',
+      timestamp: 0,
+      workflow_id: 'shared-graph-id'
+    })
+    expect(store.activeJobId).toBe('job-new')
+  })
 })

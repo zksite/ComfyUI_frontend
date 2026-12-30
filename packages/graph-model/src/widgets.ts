@@ -109,6 +109,7 @@ export interface IWidgetOptions<TValues = unknown> {
   useGrouping?: boolean
   placeholder?: string
   hidden?: boolean
+  rows?: number
 }
 
 interface IWidgetSliderOptions extends IWidgetOptions<number[]> {

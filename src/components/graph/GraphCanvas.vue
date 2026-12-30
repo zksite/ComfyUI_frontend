@@ -201,6 +201,7 @@ import { useWorkflowService } from '@/platform/workflow/core/services/workflowSe
 import { useWorkflowStore } from '@/platform/workflow/management/stores/workflowStore'
 import { useWorkflowAutoSave } from '@/platform/workflow/persistence/composables/useWorkflowAutoSave'
 import { useWorkflowPersistenceV2 as useWorkflowPersistence } from '@/platform/workflow/persistence/composables/useWorkflowPersistenceV2'
+import { clearAllWorkflowStorage } from '@/platform/workflow/persistence/base/storageIO'
 import { useNodeDataStore } from '@/stores/nodeDataStore'
 import { useCanvasStore } from '@/renderer/core/canvas/canvasStore'
 import { useCanvasInteractions } from '@/renderer/core/canvas/useCanvasInteractions'
@@ -244,6 +245,7 @@ import SmartGuidesOverlay from './SmartGuidesOverlay.vue'
 import DistributeGapHandles from './DistributeGapHandles.vue'
 import { useSmartGuides } from '@/renderer/core/canvas/smartGuides/useSmartGuides'
 import { useUrlActionLoaders } from '@/composables/useUrlActionLoaders'
+import { isWorkbuddyEntry } from '@/workbuddy/workflowIdentity'
 
 const { t } = useI18n()
 const emit = defineEmits<{
@@ -616,6 +618,7 @@ function showDeploymentLookupToast() {
 
 onMounted(async () => {
   activeStartup = startupOwner
+  const workbuddyEntry = isWorkbuddyEntry()
   bootstrapTracer.resumeWatchdog()
   comfyApp.vueAppReady = true
   workspaceStore.spinner = true
@@ -690,6 +693,11 @@ onMounted(async () => {
     }
 
     await bootstrapTracer.settle('bootstrap/workflow-restore', async () => {
+      if (workbuddyEntry) {
+        clearAllWorkflowStorage()
+        await useWorkflowService().loadBlankWorkflow()
+        return
+      }
       startupOutcome = await workflowPersistence.initializeWorkflow()
       await workflowPersistence.restoreWorkflowTabsState()
       urlTemplateId = await workflowPersistence.loadTemplateFromUrlIfPresent()
@@ -707,10 +715,11 @@ onMounted(async () => {
       finishStartup(bootstrapOutcome, startupError)
     }
   }
-  const sharedStatus =
-    await workflowPersistence.loadSharedWorkflowFromUrlIfPresent()
+  const sharedStatus = workbuddyEntry
+    ? undefined
+    : await workflowPersistence.loadSharedWorkflowFromUrlIfPresent()
 
-  await runUrlActionLoaders()
+  if (!workbuddyEntry) await runUrlActionLoaders()
 
   const { useReleaseStore } =
     await import('@/platform/updates/common/releaseStore')
@@ -722,14 +731,16 @@ onMounted(async () => {
   void useSubgraphStore().fetchSubgraphs()
 
   await nextTick()
-  try {
-    await useFirstRunEntry().handleUrlWorkflow(
-      startupOutcome,
-      urlTemplateId,
-      sharedStatus
-    )
-  } catch (error) {
-    console.error('[GraphCanvas] Failed to offer the first-run tour:', error)
+  if (!workbuddyEntry) {
+    try {
+      await useFirstRunEntry().handleUrlWorkflow(
+        startupOutcome,
+        urlTemplateId,
+        sharedStatus
+      )
+    } catch (error) {
+      console.error('[GraphCanvas] Failed to offer the first-run tour:', error)
+    }
   }
 })
 

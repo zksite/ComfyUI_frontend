@@ -13,6 +13,7 @@ import {
   isValueControlMode
 } from '@/core/graph/widgets/controlWidget'
 
+import { isWorkbuddyEntry } from '@/workbuddy/workflowIdentity'
 import { IS_CONTROL_WIDGET } from './controlWidgetMarker'
 import { nextValueForLinkedTarget } from './valueControl'
 
@@ -106,6 +107,14 @@ export function addValueControlWidgets(
     return defaultName
   }
 
+  const controlSurfaces = {
+    canvas:
+      isWorkbuddyEntry() && inputData?.[1]?.advanced === true
+        ? ('advanced' as const)
+        : ('shown' as const),
+    vueNode: 'never' as const,
+    panel: 'never' as const
+  }
   const valueControl = node.addWidget(
     'combo',
     getName('control_after_generate', 'controlAfterGenerateName'),
@@ -114,7 +123,7 @@ export function addValueControlWidgets(
     {
       values: [...CONTROL_OPTIONS],
       serialize: false, // Don't include this in prompt.
-      surfaces: { canvas: 'shown', vueNode: 'never', panel: 'never' }
+      surfaces: controlSurfaces
     }
   ) as IComboWidget
 

@@ -51,6 +51,23 @@ describe('useStringWidget (multiline)', () => {
     return { graph, node }
   }
 
+  it('honors declared multiline rows for the widget minimum height', () => {
+    vi.clearAllMocks()
+    app.rootGraph.id = 'root'
+    const node = createDOMWidgetNode()
+    const inputSpec: InputSpec = {
+      type: 'STRING',
+      name: 'prompt',
+      default: '',
+      multiline: true,
+      rows: 6
+    }
+    const widget = useStringWidget()(node, inputSpec)
+    assert(isDOMWidget(widget))
+    expect(widget.options.rows).toBe(6)
+    expect(widget.options.getMinHeight?.()).toBeGreaterThan(100)
+  })
+
   it('writes the value into the store when no entry exists yet', () => {
     const { widget, callback } = setup()
     expect(useWidgetValueStore().getNodeWidgets('root', toNodeId(1))).toEqual(

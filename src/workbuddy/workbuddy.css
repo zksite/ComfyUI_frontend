@@ -2,3 +2,10 @@
 [data-testid='toggle-minimap-button'] {
   display: none;
 }
+
+.workbuddy-arrange-button {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 10;
+}

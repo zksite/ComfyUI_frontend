@@ -7,7 +7,7 @@
         borderStyle
       )
     "
-    :style="{ minHeight: `${textareaMinHeight()}px` }"
+    :style="{ minHeight: `${minTextareaHeight}px` }"
     data-part="widget-textarea"
   >
     <div class="flex h-6 shrink-0 items-center gap-2 px-3">
@@ -131,6 +131,7 @@ const {
 }>()
 
 const options = computed(() => widgetOptions(widgetId))
+const minTextareaHeight = computed(() => textareaMinHeight(options.value.rows))
 const borderStyle = useWidgetBorderStyle(() => widgetId)
 
 const textAreaRef = useTemplateRef('textAreaRef')

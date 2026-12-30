@@ -251,6 +251,7 @@ export const useExecutionStore = defineStore('execution', () => {
    */
   const jobIdToSessionWorkflowPath = shallowRef<Map<JobId, string>>(new Map())
   const jobIdToWorkflowInstanceId = new Map<JobId, string>()
+  const ignoredJobIds = new Set<JobId>()
 
   const jobIdToStampedWorkflowId = new Map<JobId, string>()
   const MAX_STAMPED_WORKFLOW_ID_ENTRIES = 4000
@@ -748,6 +749,7 @@ export const useExecutionStore = defineStore('execution', () => {
 
   function handleExecutionStart(e: CustomEvent<ExecutionStartWsMessage>) {
     const jobId = e.detail.prompt_id
+    if (ignoredJobIds.has(jobId)) return
     queuedJobs.value[jobId] ??= { nodes: {} }
     clearInitializationByJobId(jobId)
 
@@ -807,6 +809,7 @@ export const useExecutionStore = defineStore('execution', () => {
 
   function handleExecutionCached(e: CustomEvent<ExecutionCachedWsMessage>) {
     const jobId = e.detail.prompt_id
+    if (ignoredJobIds.has(jobId)) return
     if (!(jobId in queuedJobs.value)) return
     for (const n of e.detail.nodes) {
       queuedJobs.value[jobId].nodes[n] = true
@@ -817,6 +820,10 @@ export const useExecutionStore = defineStore('execution', () => {
     e: CustomEvent<ExecutionInterruptedWsMessage>
   ) {
     const jobId = e.detail.prompt_id
+    if (ignoredJobIds.has(jobId)) {
+      ignoredJobIds.delete(jobId)
+      return
+    }
     pendingExecutionErrorsByJobId.delete(jobId)
     setWorkflowStatus(jobId, {
       status: 'failed',
@@ -832,6 +839,7 @@ export const useExecutionStore = defineStore('execution', () => {
 
   function handleExecuted(e: CustomEvent<ExecutedWsMessage>) {
     const jobId = e.detail.prompt_id
+    if (ignoredJobIds.has(jobId)) return
     if (!(jobId in queuedJobs.value)) return
     const queuedJob = queuedJobs.value[jobId]
     queuedJob.nodes[e.detail.node] = true
@@ -866,6 +874,10 @@ export const useExecutionStore = defineStore('execution', () => {
 
   function handleExecutionSuccess(e: CustomEvent<ExecutionSuccessWsMessage>) {
     const jobId = e.detail.prompt_id
+    if (ignoredJobIds.has(jobId)) {
+      ignoredJobIds.delete(jobId)
+      return
+    }
     pendingExecutionErrorsByJobId.delete(jobId)
     setWorkflowStatus(jobId, {
       status: 'completed',
@@ -926,6 +938,7 @@ export const useExecutionStore = defineStore('execution', () => {
 
   function handleProgressState(e: CustomEvent<ProgressStateWsMessage>) {
     const jobId = e.detail.prompt_id
+    if (ignoredJobIds.has(jobId)) return
     if (findRunningNode(e.detail.nodes)) {
       rememberStampedWorkflowId(jobId, e.detail.workflow_id)
       activateIfIdle(jobId)
@@ -1004,6 +1017,7 @@ export const useExecutionStore = defineStore('execution', () => {
 
   function handleProgress(e: CustomEvent<ProgressWsMessage>) {
     const jobId = e.detail.prompt_id
+    if (ignoredJobIds.has(jobId)) return
     activateIfIdle(jobId)
     pendingProgressByJob.delete(jobId)
     pendingProgressByJob.set(jobId, e.detail)
@@ -1078,6 +1092,10 @@ export const useExecutionStore = defineStore('execution', () => {
   }
 
   function handleExecutionError(e: CustomEvent<ExecutionErrorWsMessage>) {
+    if (ignoredJobIds.has(e.detail.prompt_id)) {
+      ignoredJobIds.delete(e.detail.prompt_id)
+      return
+    }
     const endTime = performance.now()
     // Resolved up front: resetExecutionState() drops the job's workflow entry
     // before the handlers below record anything.
@@ -1094,6 +1112,7 @@ export const useExecutionStore = defineStore('execution', () => {
   function handlePromptOutputsSkipped(
     e: CustomEvent<PromptOutputsSkippedData>
   ) {
+    if (ignoredJobIds.has(e.detail.prompt_id)) return
     const nodeErrors = normalizeRelayedNodeErrors(e.detail.node_errors)
     if (Object.keys(nodeErrors).length === 0) return
     recordSkippedOutputs(e.detail.prompt_id, nodeErrors)
@@ -1345,6 +1364,57 @@ export const useExecutionStore = defineStore('execution', () => {
     executionErrorStore.clearPromptError(runErrorKey, jobSubmittedAt)
   }
 
+  function rememberDroppedJobs() {
+    if (activeJobId.value) ignoredJobIds.add(activeJobId.value)
+    for (const key of Object.keys(queuedJobs.value)) ignoredJobIds.add(key)
+    for (const key of Object.keys(nodeProgressStatesByJob.value)) {
+      ignoredJobIds.add(key)
+    }
+    for (const key of Object.keys(progressByJob.value)) ignoredJobIds.add(key)
+    for (const key of runningStartOrderByJob.keys()) ignoredJobIds.add(key)
+    for (const key of jobIdToWorkflow.keys()) ignoredJobIds.add(key)
+    for (const key of jobIdToWorkflowId.value.keys()) ignoredJobIds.add(key)
+    for (const key of jobIdToSessionWorkflowPath.value.keys()) {
+      ignoredJobIds.add(key)
+    }
+    for (const key of jobIdToWorkflowInstanceId.keys()) ignoredJobIds.add(key)
+    for (const key of jobIdToStampedWorkflowId.keys()) ignoredJobIds.add(key)
+    for (const key of pendingWorkflowStatusByJobId.keys())
+      ignoredJobIds.add(key)
+    for (const key of pendingExecutionErrorsByJobId.keys()) {
+      ignoredJobIds.add(key)
+    }
+    for (const key of pendingSkippedOutputsByJobId.keys()) {
+      ignoredJobIds.add(key)
+    }
+    for (const key of initializingJobIds.value) ignoredJobIds.add(key)
+  }
+
+  function resetForWorkflowSwitch() {
+    rememberDroppedJobs()
+    cancelPendingProgressUpdates()
+    useJobPreviewStore().clearAllPreviews()
+    queuedJobs.value = {}
+    activeJobId.value = null
+    nodeProgressStates.value = {}
+    nodeProgressStatesByJob.value = {}
+    progressByJob.value = {}
+    runningStartOrderByJob.clear()
+    initializingJobIds.value = new Set()
+    executionIdToLocatorCache.clear()
+    jobIdToWorkflow.clear()
+    jobIdToWorkflowId.value = new Map()
+    jobIdToSessionWorkflowPath.value = new Map()
+    jobIdToWorkflowInstanceId.clear()
+    jobIdToStampedWorkflowId.clear()
+    pendingWorkflowStatusByJobId.clear()
+    pendingExecutionErrorsByJobId.clear()
+    pendingSkippedOutputsByJobId.clear()
+    executionErrorStore.clearPromptError()
+    executionErrorStore.clearRunErrors()
+    workflowStatus.value = new Map()
+  }
+
   function storeJob({
     nodes,
     id,
@@ -1594,6 +1664,7 @@ export const useExecutionStore = defineStore('execution', () => {
     recordJobIdsAtLoad,
     clearActiveJobIfStale,
     forgetFinishedJobs,
+    resetForWorkflowSwitch,
     bindExecutionEvents,
     unbindExecutionEvents,
     onJobReset: jobReset.on,

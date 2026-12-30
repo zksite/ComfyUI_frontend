@@ -877,6 +877,64 @@ describe('useLitegraphService().registerNodeDef custom widget metadata', () => {
   })
 })
 
+describe('useLitegraphService().registerNodeDef WorkBuddy advanced visibility', () => {
+  const originalPath = window.location.pathname
+
+  afterEach(() => {
+    window.history.replaceState({}, '', originalPath)
+  })
+
+  it('hides advanced widgets behind the classic canvas toggle in WorkBuddy', async () => {
+    window.history.replaceState({}, '', '/workbuddy.html')
+    const nodeName = 'TestWorkbuddyAdvancedWidgets'
+    await useLitegraphService().registerNodeDef(nodeName, {
+      name: nodeName,
+      display_name: 'Test WorkBuddy Advanced Widgets',
+      category: 'testing',
+      python_module: 'nodes',
+      description: '',
+      input: {
+        required: {
+          prompt: ['STRING', { default: '', multiline: true }],
+          parameters: [
+            'STRING',
+            { default: '', multiline: true, advanced: true }
+          ]
+        }
+      },
+      output: [],
+      output_name: [],
+      output_node: false
+    })
+
+    const graph = createTestRootGraph()
+    const node = LiteGraph.createNode(nodeName)
+    assert.exists(node)
+    graph.add(node)
+    const prompt = node.widgets?.find((item) => item.name === 'prompt')
+    const parameters = node.widgets?.find((item) => item.name === 'parameters')
+    assert.exists(prompt)
+    assert.exists(parameters)
+
+    expect(prompt.visibility?.surfaces.canvas).toBe('shown')
+    expect(parameters.visibility?.surfaces.canvas).toBe('advanced')
+    expect(node.hasAdvancedWidgets()).toBe(true)
+    expect(node.isWidgetRowVisible(prompt)).toBe(true)
+    expect(node.isWidgetRowVisible(parameters)).toBe(false)
+    const hiddenHeight = node.computeSize()[1]
+
+    node.toggleAdvanced()
+    expect(node.showAdvanced).toBe(true)
+    expect(node.isWidgetRowVisible(parameters)).toBe(true)
+
+    node.toggleAdvanced()
+    expect(node.showAdvanced).toBe(false)
+    expect(node.isWidgetRowVisible(parameters)).toBe(false)
+    expect(node.size[1]).toBe(node.computeSize()[1])
+    expect(node.size[1]).toBe(hiddenHeight)
+  })
+})
+
 describe('canvas image context menu', () => {
   it.for([
     { state: 'selected', imageIndex: 0, overIndex: null },

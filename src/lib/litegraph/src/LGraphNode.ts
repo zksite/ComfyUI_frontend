@@ -3515,7 +3515,11 @@ export class LGraphNode
     if (!this.graph) throw new NullGraphError()
     this.graph.incrementVersion()
     this.showAdvanced = !this.showAdvanced
-    this.expandToFitContent()
+    if (this.showAdvanced) {
+      this.expandToFitContent()
+    } else {
+      this.setSize([this.size[0], this.computeSize()[1]])
+    }
     this.setDirtyCanvas(true, true)
   }
 
@@ -4140,7 +4144,11 @@ export class LGraphNode
     const bodyHeight = this.bodyHeight
     const startY =
       this.widgets_start_y ?? (this.widgets_up ? 0 : widgetStartY) + 2
-    const visibleWidgets = this.getLayoutWidgets()
+    const visibleWidgets = this.getLayoutWidgets().filter((widget) =>
+      occupiesCanvasRow(widget.visibility ?? deriveWidgetVisibility(widget), {
+        showAdvanced: this.showAdvanced ?? false
+      })
+    )
     const sizings = visibleWidgets.map((widget) =>
       getWidgetSizing(widget, this)
     )

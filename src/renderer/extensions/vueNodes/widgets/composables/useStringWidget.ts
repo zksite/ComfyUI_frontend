@@ -16,11 +16,12 @@ import { useWidgetValueStore } from '@/stores/widgetValueStore'
 import { widgetId } from '@comfyorg/graph-model/widgetId'
 import type { WidgetId } from '@comfyorg/graph-model/widgetId'
 import type { WidgetState } from '@comfyorg/graph-model/widgetState'
+import { textareaMinHeight } from '@/renderer/extensions/vueNodes/widgets/textareaFloor'
 
 function addMultilineWidget(
   node: LGraphNode,
   name: string,
-  opts: { defaultVal: string; placeholder?: string }
+  opts: { defaultVal: string; placeholder?: string; rows?: number }
 ) {
   const widgetStore = useWidgetValueStore()
   const inputEl = createMultilineInputElement(
@@ -53,6 +54,10 @@ function addMultilineWidget(
 
   const widgetOptions: DOMWidgetOptions<string> = {
     vueNodeRenderer: 'native',
+    ...(opts.rows !== undefined && {
+      rows: opts.rows,
+      getMinHeight: () => textareaMinHeight(opts.rows)
+    }),
     getValue(): string {
       const value = adoptOwnEntry()?.state?.value
       return typeof value === 'string' ? value : inputEl.value
@@ -103,10 +108,18 @@ export const useStringWidget = () => {
     const defaultVal = inputSpec.default ?? ''
     const multiline = inputSpec.multiline
 
+    const rows =
+      typeof inputSpec.rows === 'number' &&
+      Number.isFinite(inputSpec.rows) &&
+      inputSpec.rows > 0
+        ? Math.floor(inputSpec.rows)
+        : undefined
+
     const widget = multiline
       ? addMultilineWidget(node, inputSpec.name, {
           defaultVal,
-          placeholder: inputSpec.placeholder
+          placeholder: inputSpec.placeholder,
+          rows
         })
       : node.addWidget('text', inputSpec.name, defaultVal, () => {}, {})
 

@@ -6,6 +6,18 @@
     <div id="comfyui-body-right" class="comfyui-body-right z-1" />
     <div id="graph-canvas-container" class="graph-canvas-container isolate">
       <GraphCanvas @ready="onGraphReady" />
+      <div class="workbuddy-arrange-button floating-panel">
+        <Button
+          variant="muted-textonly"
+          size="icon"
+          icon="icon-[lucide--layout-dashboard]"
+          tooltip="整理画布"
+          tooltip-side="bottom"
+          aria-label="整理画布"
+          :disabled="canvasStore.isReadOnly"
+          @click="arrangeCanvas"
+        />
+      </div>
     </div>
     <AppToaster />
   </div>
@@ -35,7 +47,11 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useCanvasStore } from '@/renderer/core/canvas/canvasStore'
 import AppToaster from '@/components/common/AppToaster.vue'
 import GraphCanvas from '@/components/graph/GraphCanvas.vue'
+import Button from '@comfyorg/design-system/button/Button'
+import { useToast } from '@/components/ui/toast/toastStore'
 import type { StatusWsMessageStatus } from '@comfyorg/api-client/executionTypes'
+
+import { arrangeGraph } from './arrangeGraph'
 
 useProgressTextPreviews()
 useServerReconnectLifecycle()
@@ -48,6 +64,7 @@ const queueStore = useQueueStore()
 const assetsStore = useAssetsStore()
 const queuePendingTaskCountStore = useQueuePendingTaskCountStore()
 const canvasStore = useCanvasStore()
+const toast = useToast()
 
 watchEffect(() => {
   const canvas = canvasStore.canvas
@@ -111,6 +128,22 @@ watchEffect(async () => {
 
 function onGraphReady() {
   useKeybindingService().registerUserKeybindings()
+}
+
+function arrangeCanvas() {
+  const outcome = arrangeGraph()
+  if (!outcome.ok) {
+    toast.error('整理画布失败', {
+      description: outcome.error,
+      duration: 4000
+    })
+    return
+  }
+  if (outcome.result.graph.nodes.length === 0) {
+    toast.info('画布没有可整理的节点', { duration: 2500 })
+    return
+  }
+  toast.success('已整理画布', { duration: 2500 })
 }
 </script>
 
