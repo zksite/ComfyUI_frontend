@@ -47,6 +47,14 @@ export function resetLastRun(ignored: Iterable<string> = []): void {
   lastRun = { ...initialRun, executed: [] }
 }
 
+function isTrackedPrompt(promptId: string): boolean {
+  if (ignoredPromptIds.has(promptId)) {
+    ignoredPromptIds.delete(promptId)
+    return false
+  }
+  return Boolean(lastRun.promptId) && promptId === lastRun.promptId
+}
+
 export function installRunTracker(): void {
   if (installed) return
   installed = true
@@ -76,12 +84,7 @@ export function installRunTracker(): void {
   api.addEventListener(
     'execution_success',
     (event: CustomEvent<ExecutionSuccessWsMessage>) => {
-      const promptId = event.detail.prompt_id
-      if (ignoredPromptIds.has(promptId)) {
-        ignoredPromptIds.delete(promptId)
-        return
-      }
-      if (!lastRun.promptId || promptId !== lastRun.promptId) return
+      if (!isTrackedPrompt(event.detail.prompt_id)) return
       lastRun = {
         ...lastRun,
         status: 'success',
@@ -94,12 +97,7 @@ export function installRunTracker(): void {
   api.addEventListener(
     'execution_error',
     (event: CustomEvent<ExecutionErrorWsMessage>) => {
-      const promptId = event.detail.prompt_id
-      if (ignoredPromptIds.has(promptId)) {
-        ignoredPromptIds.delete(promptId)
-        return
-      }
-      if (!lastRun.promptId || promptId !== lastRun.promptId) return
+      if (!isTrackedPrompt(event.detail.prompt_id)) return
       lastRun = {
         ...lastRun,
         status: 'error',
@@ -116,12 +114,7 @@ export function installRunTracker(): void {
   api.addEventListener(
     'execution_interrupted',
     (event: CustomEvent<ExecutionInterruptedWsMessage>) => {
-      const promptId = event.detail.prompt_id
-      if (ignoredPromptIds.has(promptId)) {
-        ignoredPromptIds.delete(promptId)
-        return
-      }
-      if (!lastRun.promptId || promptId !== lastRun.promptId) return
+      if (!isTrackedPrompt(event.detail.prompt_id)) return
       lastRun = {
         ...lastRun,
         status: 'interrupted',
